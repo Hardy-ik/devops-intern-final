@@ -26,7 +26,7 @@ jobs:
         run: shellcheck scripts/*.sh
 
       - name: Lint Dockerfile with Hadolint
-        run: docker run --rm -i hadolint/hadolint:v2.12.0 hadolint < app/Dockerfile
+        run: docker run --rm -i hadolint/hadolint:v2.12.0 < app/Dockerfile
 
   build:
     name: build
