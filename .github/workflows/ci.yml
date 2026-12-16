@@ -1,0 +1,148 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+# Least-privilege default for every job. The publish job asks for more below.
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  lint:
+    name: lint
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Lint shell scripts with ShellCheck
+        run: shellcheck scripts/*.sh
+
+      - name: Lint Dockerfile with Hadolint
+        run: docker run --rm -i hadolint/hadolint:v2.12.0 hadolint < app/Dockerfile
+
+  build:
+    name: build
+    needs: lint
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build image with commit SHA
+        uses: docker/build-push-action@v6
+        with:
+          context: app
+          file: app/Dockerfile
+          build-args: BUILD_SHA=${{ github.sha }}
+          tags: nginx-app:${{ github.sha }}
+          outputs: type=docker,dest=${{ runner.temp }}/image.tar
+
+      - name: Check image size (fail above 60 MB)
+        run: |
+          docker load -i "${{ runner.temp }}/image.tar"
+          SIZE_BYTES="$(docker image inspect nginx-app:${{ github.sha }} --format '{{.Size}}')"
+          SIZE_MB="$(( SIZE_BYTES / 1024 / 1024 ))"
+          echo "Image size: ${SIZE_MB} MB (${SIZE_BYTES} bytes)"
+          if [ "$SIZE_BYTES" -ge 62914560 ]; then
+            echo "FAIL: image is 60 MB or larger" >&2
+            exit 1
+          fi
+
+      - name: Upload image artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: nginx-app-image
+          path: ${{ runner.temp }}/image.tar
+          retention-days: 1
+
+  test:
+    name: test
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Download image artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: nginx-app-image
+          path: ${{ runner.temp }}
+
+      - name: Load image
+        run: docker load -i "${{ runner.temp }}/image.tar"
+
+      - name: Start container
+        run: docker run -d --name nginx-app -p 8080:8080 nginx-app:${{ github.sha }}
+
+      - name: Wait for readiness
+        run: |
+          for i in $(seq 1 30); do
+            if curl -fsS http://localhost:8080/healthz >/dev/null; then
+              echo "Container is ready after ${i} attempt(s)."
+              exit 0
+            fi
+            sleep 1
+          done
+          echo "FAIL: container did not become ready in 30 seconds" >&2
+          docker logs nginx-app
+          exit 1
+
+      - name: Run healthcheck script against /
+        run: ./scripts/healthcheck.sh http://localhost:8080
+
+      - name: Run healthcheck script against /healthz
+        run: ./scripts/healthcheck.sh http://localhost:8080/healthz
+
+      - name: Assert BUILD_SHA is served in the page
+        run: |
+          curl -fsS http://localhost:8080/ | grep -q "${{ github.sha }}"
+          echo "BUILD_SHA ${{ github.sha }} found in index.html"
+
+      - name: Show container logs
+        if: always()
+        run: docker logs nginx-app || true
+
+  publish:
+    name: publish
+    needs: [build, test]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - name: Download image artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: nginx-app-image
+          path: ${{ runner.temp }}
+
+      - name: Load image
+        run: docker load -i "${{ runner.temp }}/image.tar"
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Tag and push image
+        run: |
+          IMAGE_ID="ghcr.io/$(printf '%s' '${{ github.repository }}' | tr '[:upper:]' '[:lower:]')"
+          docker tag "nginx-app:${{ github.sha }}" "$IMAGE_ID:${{ github.sha }}"
+          docker tag "nginx-app:${{ github.sha }}" "$IMAGE_ID:latest"
+          docker push "$IMAGE_ID:${{ github.sha }}"
+          docker push "$IMAGE_ID:latest"
