@@ -1,0 +1,56 @@
+# Promtail configuration. Scrapes Docker container logs through the Docker socket.
+# Two scrape jobs:
+#   nomad-docker    - containers started by Nomad (carry com.hashicorp.nomad.* labels)
+#   docker-labelled - local containers started with --label service=<name> [--label job=<name>]
+server:
+  http_listen_port: 9080
+  grpc_listen_port: 0
+  log_level: info
+
+positions:
+  filename: /tmp/positions.yaml
+
+clients:
+  - url: http://loki:3100/loki/api/v1/push
+
+scrape_configs:
+  - job_name: nomad-docker
+    docker_sd_configs:
+      - host: unix:///var/run/docker.sock
+        refresh_interval: 5s
+    relabel_configs:
+      - source_labels: ['__meta_docker_container_label_com_hashicorp_nomad_alloc_id']
+        regex: '.+'
+        action: keep
+      # Nomad names the container <task>-<alloc-id-prefix>-<rest>.
+      - source_labels: ['__meta_docker_container_name']
+        regex: '/(.+)-[0-9a-f]{8}-.*'
+        target_label: container
+      # Nomad 2.x only labels the container with com.hashicorp.nomad.alloc_id,
+      # so job and service are set to the single job this stack deploys.
+      - target_label: job
+        replacement: 'nginx-app'
+      - target_label: service
+        replacement: 'nginx-app'
+      - source_labels: ['__meta_docker_container_label_com_hashicorp_nomad_alloc_id']
+        target_label: nomad_alloc_id
+      - source_labels: ['__meta_docker_container_log_stream']
+        target_label: stream
+
+  - job_name: docker-labelled
+    docker_sd_configs:
+      - host: unix:///var/run/docker.sock
+        refresh_interval: 5s
+    relabel_configs:
+      - source_labels: ['__meta_docker_container_label_service']
+        regex: '.+'
+        action: keep
+      - source_labels: ['__meta_docker_container_label_job']
+        target_label: job
+      - source_labels: ['__meta_docker_container_label_service']
+        target_label: service
+      - source_labels: ['__meta_docker_container_name']
+        regex: '/(.*)'
+        target_label: container
+      - source_labels: ['__meta_docker_container_log_stream']
+        target_label: stream
