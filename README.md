@@ -104,7 +104,7 @@ cd devops-intern-final
 docker build --build-arg BUILD_SHA="$(git rev-parse --short HEAD)" -t nginx-app:local app/
 docker run -d --name nginx-app --label job=nginx-app --label service=nginx-app -p 8080:8080 nginx-app:local
 ./scripts/healthcheck.sh
-curl -s http://localhost:8080/ | grep -o '68cea1b\|[0-9a-f]\{7\}' | head -1
+curl -s http://localhost:8080/build.txt && echo
 cd monitoring && docker compose up -d && cd ..
 ```
 
@@ -116,8 +116,8 @@ for Grafana. To deploy through Nomad instead of `docker run`, see Task 5.
 
 - Repository: <https://github.com/Hardy-ik/devops-intern-final> (public).
 - Branch model: work was done on `feature/devops-pipeline` and merged into
-  `main` through a pull request opened and self-reviewed with a change
-  description.
+  `main` through pull request [#1](https://github.com/Hardy-ik/devops-intern-final/pull/1),
+  opened and self-reviewed with a change description.
 - Commit messages follow Conventional Commits (`feat:`, `fix:`, `ci:`,
   `docs:`, `chore:`). The history is incremental: one commit per stage.
 - Release tag: `v1.0.0` on the merged `main` commit.
