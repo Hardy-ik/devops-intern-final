@@ -8,9 +8,10 @@ problems hit while building it.
 
 | File | Purpose |
 | --- | --- |
-| `docker-compose.yaml` | Starts Loki `3.2.1`, Promtail `3.2.1` and Grafana `11.3.0` with pinned tags. |
+| `docker-compose.yaml` | Starts Loki `3.2.1`, Promtail `3.2.1` and Grafana `11.3.0` with pinned tags. Mounts the Grafana datasource provisioning file. |
 | `loki-config.yaml` | Loki single-binary config: filesystem storage, TSDB schema v13, 7-day retention. |
 | `promtail-config.yaml` | Promtail config: Docker service discovery through the Docker socket. |
+| `grafana/provisioning/datasources/loki.yaml` | Grafana datasource provisioning for Loki (`http://loki:3100`, default data source). |
 
 ## 2. Start the stack
 
@@ -42,16 +43,19 @@ The compose file also enables anonymous Admin access for this local demo only,
 so the Explore URL can be opened without a login screen. Remove those two
 `GF_AUTH_ANONYMOUS_*` variables for any shared environment.
 
-Add the Loki data source:
-
-- Grafana UI: **Connections > Data sources > Add new data source > Loki**, URL
-  `http://loki:3100`, then **Save & test**.
-- Or with the API:
+The Loki data source is provisioned automatically. Grafana loads
+`grafana/provisioning/datasources/loki.yaml` (mounted at
+`/etc/grafana/provisioning/datasources/loki.yaml`) at start-up, so the Explore
+page works without adding the data source by hand. Check it with:
 
 ```bash
-curl -s -u admin:admin -H 'Content-Type: application/json' \
-  http://localhost:3000/api/datasources \
-  -d '{"name":"Loki","type":"loki","url":"http://loki:3100","isDefault":true}'
+curl -s -u admin:admin http://localhost:3000/api/datasources
+```
+
+Observed output from a fresh Grafana volume (no manual data source added):
+
+```json
+[{"id":1,"uid":"P8E80F9AEF21F6940","orgId":1,"name":"Loki","type":"loki","typeName":"Loki","typeLogoUrl":"public/app/plugins/datasource/loki/img/loki_icon.svg","access":"proxy","url":"http://loki:3100","user":"","database":"","basicAuth":false,"isDefault":true,"jsonData":{},"readOnly":false}]
 ```
 
 ## 3. How logs get into Loki
@@ -79,17 +83,17 @@ docker run -d --name nginx-app \
 
 | Label | Source | Example |
 | --- | --- | --- |
-| `job` | Compose/Nomad job name | `nginx-app` |
+| `job` | Docker label `job` for local containers; hard-coded to `nginx-app` in the Nomad scrape job (see Known Limitations in the README) | `nginx-app` |
 | `container` | Container name (`nginx-<alloc>-...` is shortened to the task name for Nomad) | `nginx` or `nginx-app` |
 | `service` | Compose label or the Nomad job's service name | `nginx-app` |
-| `nomad_alloc_id` | Docker label `com.hashicorp.nomad.alloc_id` | `c33a8278-3c5b-a745-d133-cd68afa5032f` |
+| `nomad_alloc_id` | Docker label `com.hashicorp.nomad.alloc_id` | `9bc9f306-dd61-80e9-da7b-09edfa2a0dfc` |
 | `stream` | Docker log stream | `stdout` |
 
 Observed series for the Nomad allocation:
 
 ```json
 {"stream":"stdout","container":"nginx","job":"nginx-app",
- "nomad_alloc_id":"c33a8278-3c5b-a745-d133-cd68afa5032f",
+ "nomad_alloc_id":"9bc9f306-dd61-80e9-da7b-09edfa2a0dfc",
  "service":"nginx-app","service_name":"nginx-app"}
 ```
 
@@ -122,12 +126,10 @@ Result (after a request to a missing path, `curl -s -o /dev/null http://localhos
 {job="nginx-app", nomad_alloc_id!=""} |= "GET" != " 200 "
 ```
 
-Result (after `curl -s -o /dev/null http://127.0.0.1:23803/nomad-missing-4`):
+Result (after `curl -s -o /dev/null http://127.0.0.1:28171/nomad-missing-5`):
 
 ```text
-172.17.0.1 - - [16/Dec/2026:07:11:01 +0000] "GET /nomad-missing-4 HTTP/1.1" 404 146 "-" "curl/8.22.0"
-172.17.0.1 - - [16/Dec/2026:07:10:48 +0000] "GET /nomad-missing-3 HTTP/1.1" 404 146 "-" "curl/8.22.0"
-172.17.0.1 - - [16/Dec/2026:07:10:36 +0000] "GET /nomad-missing-2 HTTP/1.1" 404 146 "-" "curl/8.22.0"
+172.17.0.1 - - [17/Dec/2026:07:01:52 +0000] "GET /nomad-missing-5 HTTP/1.1" 404 146 "-" "curl/8.18.0"
 ```
 
 The Grafana Explore screenshot for Query 2 is stored at

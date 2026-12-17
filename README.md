@@ -66,6 +66,10 @@ devops-intern-final/
 ├── nomad/
 │   └── nginx-app.nomad.hcl
 ├── monitoring/
+│   ├── grafana/
+│   │   └── provisioning/
+│   │       └── datasources/
+│   │           └── loki.yaml
 │   ├── loki-config.yaml
 │   ├── promtail-config.yaml
 │   ├── docker-compose.yaml
@@ -110,7 +114,10 @@ cd monitoring && docker compose up -d && cd ..
 
 Then open <http://localhost:8080> for the site, <http://localhost:8080/healthz>
 for the health endpoint, and <http://localhost:3000> (login `admin` / `admin`)
-for Grafana. To deploy through Nomad instead of `docker run`, see Task 5.
+for Grafana. The Loki data source is provisioned automatically by
+`monitoring/grafana/provisioning/datasources/loki.yaml`, so Explore works
+without adding it by hand. To deploy through Nomad instead of `docker run`,
+see Task 5.
 
 ## Task 1 - Source control
 
@@ -119,7 +126,7 @@ for Grafana. To deploy through Nomad instead of `docker run`, see Task 5.
   `main` through pull request [#1](https://github.com/Hardy-ik/devops-intern-final/pull/1),
   opened and self-reviewed with a change description.
 - Commit messages follow Conventional Commits (`feat:`, `fix:`, `ci:`,
-  `docs:`, `chore:`). The history is incremental: one commit per stage.
+  `docs:`, `chore:`).
 - Release tag: `v1.0.0` on the merged `main` commit.
 - `.gitignore` excludes `.idea/`, `.vscode/`, editor swap files, OS files,
   `.env`, keys and logs. No secrets or IDE metadata are committed.
@@ -147,26 +154,48 @@ $ echo $?
 ### scripts/sysinfo.sh
 
 Reports user, effective UID, hostname, kernel release, ISO-8601 UTC date, disk
-usage, memory usage and Docker daemon status. Observed output on the build
-host (Git Bash on Windows; Linux output adds all mounted filesystems from
-`df -h` and `free -h`):
+usage, memory usage and Docker daemon status. Observed output on the Ubuntu
+WSL2 Linux host:
 
 ```text
 $ ./scripts/sysinfo.sh
 == Host information ==
-User:            Hardik
-Effective UID:   197609
+User:            user1
+Effective UID:   1000
 Hostname:        LAPTOP-EMCVDVR6
-Kernel release:  3.6.10-5a1665c8.x86_64
-Date (ISO-8601): 2026-12-16T07:03:39Z
+Kernel release:  6.18.58.1-microsoft-standard-WSL2
+Date (ISO-8601): 2026-12-17T06:53:52Z
 
 == Disk usage ==
-Filesystem                                                                      Size  Used Avail Use% Mounted on
-C:/Users/Hardik/AppData/Local/Programs/@codebufffreebuff-desktop/resources/git  476G  148G  329G  32% /
+Filesystem                                                      Size  Used Avail Use% Mounted on
+none                                                            3.8G     0  3.8G   0% /usr/lib/modules/6.18.58.1-microsoft-standard-WSL2
+/dev/sdb                                                         97M   97M     0 100% /usr/src/linux-headers-6.18.58.1-microsoft-standard-WSL2
+none                                                            3.8G   23M  3.8G   1% /mnt/wsl
+none                                                            3.8G  572K  3.8G   1% /mnt/wsl/docker-desktop/shared-sockets/host-services
+/dev/loop0                                                      793M  793M     0 100% /mnt/wsl/docker-desktop/cli-tools
+drivers                                                         476G  143G  334G  30% /usr/lib/wsl/drivers
+/dev/sdd                                                       1007G  2.3G  954G   1% /
+none                                                            3.8G   36K  3.8G   1% /mnt/wslg
+none                                                            3.8G     0  3.8G   0% /usr/lib/wsl/lib
+rootfs                                                          3.8G  3.4M  3.8G   1% /init
+none                                                            3.8G   24M  3.8G   1% /run
+none                                                            3.8G     0  3.8G   0% /run/lock
+none                                                            3.8G     0  3.8G   0% /run/shm
+none                                                            3.8G   80K  3.8G   1% /mnt/wslg/versions.txt
+none                                                            3.8G   80K  3.8G   1% /mnt/wslg/doc
+C:\                                                             476G  143G  334G  30% /mnt/c
+none                                                            1.0M     0  1.0M   0% /run/credentials/systemd-journald.service
+tmpfs                                                           3.8G  4.0K  3.8G   1% /tmp
+none                                                            1.0M     0  1.0M   0% /run/credentials/systemd-resolved.service
+none                                                            1.0M     0  1.0M   0% /run/credentials/getty@tty1.service
+tmpfs                                                           777M   12K  777M   1% /run/user/1000
+tmpfs                                                           777M   12K  777M   1% /run/user/0
+C:\Users\Hardik\AppData\Local\Programs\DockerDesktop\resources  476G  143G  334G  30% /Docker/host
 
 == Memory usage ==
-MemTotal:      16409100 kB
-MemFree:       12345678 kB
+               total        used        free      shared  buff/cache   available
+Mem:           7.6Gi       1.0Gi       5.0Gi        49Mi       1.8Gi       6.6Gi
+Swap:          2.0Gi          0B       2.0Gi
 
 == Docker daemon ==
 Docker daemon: running (server 29.9.3)
@@ -199,6 +228,11 @@ $ echo $?
   date and build SHA.
 - Final image size: **19.5 MB** (limit 60 MB).
 
+Reference application: none. I did not fork or vendor an existing GitHub NGINX
+sample. I wrote `app/Dockerfile`, `app/index.html`, and `app/nginx.conf` from
+scratch for this assessment, using the official `nginx:1.27-alpine-slim` image
+as the base.
+
 Exact commands:
 
 ```bash
@@ -211,8 +245,8 @@ Observed output:
 
 ```text
 $ docker images nginx-app
-IMAGE               ID             DISK USAGE   CONTENT SIZE   EXTRA
-nginx-app:68cea1b   16c457ddca71       19.5MB         5.46MB   U
+IMAGE             ID             DISK USAGE   CONTENT SIZE   EXTRA
+nginx-app:local   daac47e0625a       19.5MB         5.46MB   U
 
 $ docker inspect --format '{{.Config.User}} {{.State.Health.Status}}' nginx-app
 nginx healthy
@@ -237,11 +271,11 @@ $ curl -s http://localhost:8080/
 ...
 <dd>Hardik</dd>
 <dd>2026-12-16</dd>
-<dd><code id="build-sha">68cea1b</code></dd>
+<dd><code id="build-sha">034cfac</code></dd>
 ...
 
 $ curl -s http://localhost:8080/build.txt
-68cea1b
+034cfac
 ```
 
 ## Task 4 - Continuous Integration
@@ -285,36 +319,46 @@ File: `nomad/nginx-app.nomad.hcl`.
 - `type = "service"`, one group `web`, one task `nginx`, driver `docker`.
 - Image: `ghcr.io/hardy-ik/devops-intern-final:${var.image_tag}`. The tag is
   supplied through the HCL variable `image_tag` (no `latest` default); use the
-  commit SHA pushed by CI, for example
-  `-var="image_tag=$(git rev-parse HEAD)"`.
+  full commit SHA pushed by CI, for example
+  `-var="image_tag=$(git rev-parse HEAD)"`. The registry holds the full SHA and
+  `latest`; a short SHA such as `68cea1b` does not exist in GHCR.
 - Resources: `cpu = 100`, `memory = 64` (as required; observed usage was
-  12/100 MHz and 8.9 MiB/64 MiB, so no deviation was needed).
+  0/100 MHz and 7.6 MiB/64 MiB, so no deviation was needed).
 - Network: dynamic port `http` with `to = 8080`.
 - Consul service `nginx-app` with HTTP check `GET /healthz`, interval `10s`,
   timeout `2s`, `check_restart`.
 - Update stanza: rolling, `max_parallel = 1`, `min_healthy_time = "10s"`,
-  `healthy_deadline = "2m"`, `auto_revert = true`.
-- `restart` policy on the task and `reschedule` policy on the group.
+  `healthy_deadline = "2m"`, `auto_revert = true`. If the new allocation does
+  not become healthy before `healthy_deadline`, the deployment fails and Nomad
+  automatically returns to the last stable job version.
+- `restart` policy on the task with `mode = "fail"`, and `reschedule` policy on
+  the group. With `mode = "fail"`, after 3 failed restarts in 30 minutes Nomad
+  stops restarting the task on the same node and marks it failed. The group
+  `reschedule` policy can then place a new allocation after 30 seconds.
 
 Commands (Nomad 2.1.1 / Consul 2.1.0 in WSL2 Ubuntu, Docker Desktop socket):
 
 ```bash
 consul agent -dev -bind 127.0.0.1 &
 nomad agent -dev -bind 127.0.0.1 &
-nomad job validate -var="image_tag=68cea1b" nomad/nginx-app.nomad.hcl
-nomad job plan -var="image_tag=68cea1b" nomad/nginx-app.nomad.hcl
-nomad job run -var="image_tag=68cea1b" nomad/nginx-app.nomad.hcl
+nomad job validate -var="image_tag=034cfac3939343240232ee067d77bcf0cf4c820c" nomad/nginx-app.nomad.hcl
+nomad job plan -var="image_tag=034cfac3939343240232ee067d77bcf0cf4c820c" nomad/nginx-app.nomad.hcl
+nomad job run -var="image_tag=034cfac3939343240232ee067d77bcf0cf4c820c" nomad/nginx-app.nomad.hcl
 nomad job status nginx-app
 nomad alloc status <alloc-id>
 ```
 
+`034cfac3939343240232ee067d77bcf0cf4c820c` is the full SHA pushed to GHCR by CI.
+It is the only commit tag in the registry (plus `latest`), so a short tag such
+as `68cea1b` cannot be pulled.
+
 Observed validate and plan:
 
 ```text
-$ nomad job validate -var="image_tag=68cea1b" nomad/nginx-app.nomad.hcl
+$ nomad job validate -var="image_tag=034cfac3939343240232ee067d77bcf0cf4c820c" nomad/nginx-app.nomad.hcl
 Job validation successful
 
-$ nomad job plan -var="image_tag=68cea1b" nomad/nginx-app.nomad.hcl
+$ nomad job plan -var="image_tag=034cfac3939343240232ee067d77bcf0cf4c820c" nomad/nginx-app.nomad.hcl
 + Job: "nginx-app"
 + Task Group: "web" (1 create)
   + Task: "nginx" (forces create)
@@ -325,27 +369,27 @@ Scheduler dry-run:
 Job Modify Index: 0
 To submit the job with version verification run:
 
-nomad job run -check-index 0 -var="image_tag=68cea1b" nomad/nginx-app.nomad.hcl
+nomad job run -check-index 0 -var="image_tag=034cfac3939343240232ee067d77bcf0cf4c820c" nomad/nginx-app.nomad.hcl
 ```
 
 Observed run and status:
 
 ```text
-$ nomad job run -var="image_tag=68cea1b" nomad/nginx-app.nomad.hcl
-==> 2026-12-16T07:08:53Z: Evaluation triggered by job "nginx-app"
-==> 2026-12-16T07:08:53Z: Allocation "c33a8278" created: node "472b1792", group "web"
+$ nomad job run -var="image_tag=034cfac3939343240232ee067d77bcf0cf4c820c" nomad/nginx-app.nomad.hcl
+==> 2026-12-17T06:54:24Z: Evaluation triggered by job "nginx-app"
+==> 2026-12-17T06:54:24Z: Allocation "9bc9f306" created: node "9e1e71a2", group "web"
 ...
 Status      = successful
 Description = Deployment completed successfully
 
 Deployed
 Task Group  Auto Revert  Desired  Placed  Healthy  Unhealthy  Progress Deadline
-web         true         1        1       1        0          2026-12-16T07:19:05Z
+web         true         1        1       1        0          2026-12-17T07:04:36Z
 
 $ nomad job status nginx-app
 ID            = nginx-app
 Name          = nginx-app
-Submit Date   = 2026-12-16T07:08:53Z
+Submit Date   = 2026-12-17T06:54:24Z
 Type          = service
 Status        = running
 
@@ -355,37 +399,87 @@ web         0       0         1        0       0         0     0
 
 Allocations
 ID        Node ID   Task Group  Version  Desired  Status   Created  Modified
-c33a8278  472b1792  web         0        run      running  39s ago  26s ago
+9bc9f306  9e1e71a2  web         0        run      running  25s ago  11s ago
 ```
 
-Observed allocation and Consul check:
+Observed allocation, image digest and Consul check:
 
 ```text
-$ nomad alloc status c33a8278
+$ nomad alloc status 9bc9f306-dd61-80e9-da7b-09edfa2a0dfc
+ID                  = 9bc9f306-dd61-80e9-da7b-09edfa2a0dfc
+Eval ID             = f4d2a61a
 Name                = nginx-app.web[0]
+Node ID             = 9e1e71a2
+Node Name           = LAPTOP-EMCVDVR6
+Job ID              = nginx-app
+Job Version         = 0
 Client Status       = running
+Client Description  = Tasks are running
+Desired Status      = run
+Desired Description = <none>
+Created             = 25s ago
+Modified            = 11s ago
+Deployment ID       = 74113447
 Deployment Health   = healthy
 
 Allocation Addresses:
 Label  Dynamic  Address
-*http  yes      127.0.0.1:23803 -> 8080
+*http  yes      127.0.0.1:28171 -> 8080
 
+Task "nginx" is "running"
 Task Resources:
-CPU         Memory          Disk     Addresses
-12/100 MHz  8.9 MiB/64 MiB  300 MiB
+CPU        Memory          Disk     Addresses
+0/100 MHz  7.6 MiB/64 MiB  300 MiB
+
+Task Events:
+Started At     = 2026-12-17T06:54:26Z
+Finished At    = N/A
+Total Restarts = 0
+Last Restart   = N/A
+
+Recent Events:
+Time                  Type        Description
+2026-12-17T06:54:26Z  Started     Task started by client
+2026-12-17T06:54:24Z  Driver      Downloading image
+2026-12-17T06:54:24Z  Task Setup  Building Task directory
+2026-12-17T06:54:24Z  Received    Task received by client
+
+$ CID=$(docker ps -q --filter "label=com.hashicorp.nomad.alloc_id=9bc9f306-dd61-80e9-da7b-09edfa2a0dfc")
+$ docker inspect --format "{{.Config.Image}} {{.Image}}" "$CID"
+ghcr.io/hardy-ik/devops-intern-final:034cfac3939343240232ee067d77bcf0cf4c820c sha256:d2dba0d4f4097ded19401f574132362d8202127353d28a2b1581b76401aa8be7
+$ docker image inspect --format "{{json .RepoDigests}}" "$(docker inspect --format "{{.Image}}" "$CID")"
+["ghcr.io/hardy-ik/devops-intern-final@sha256:d2dba0d4f4097ded19401f574132362d8202127353d28a2b1581b76401aa8be7"]
+
+$ curl -s -i http://127.0.0.1:28171/healthz
+HTTP/1.1 200 OK
+Server: nginx
+Content-Type: text/plain
+Content-Length: 3
+...
+ok
 
 $ curl -s http://127.0.0.1:8500/v1/health/service/nginx-app
-Service: nginx-app | Check: _nomad-check-... | passing | HTTP GET http://127.0.0.1:23803/healthz: 200 OK Output: ok
+...
+            "Name": "nginx-app-http",
+            "Status": "passing",
+            "Output": "HTTP GET http://127.0.0.1:28171/healthz: 200 OK Output: ok\n",
+...
 ```
 
-The dynamic port `23803` mapped to container port `8080`; the health check
-passed and `./scripts/healthcheck.sh http://127.0.0.1:23803/healthz` printed
-`OK: http://127.0.0.1:23803/healthz returned HTTP 200.`
+`nomad alloc status` in Nomad 2.1.1 does not print the image digest, so the
+Docker inspect commands above read it from the container the allocation
+started. The container runs the image from the full SHA tag, and its repo
+digest is `ghcr.io/hardy-ik/devops-intern-final@sha256:d2dba0d4f4097ded19401f574132362d8202127353d28a2b1581b76401aa8be7`.
+
+The dynamic port `28171` mapped to container port `8080`; the health check
+passed and `./scripts/healthcheck.sh http://127.0.0.1:28171/healthz` printed
+`OK: http://127.0.0.1:28171/healthz returned HTTP 200.`
 
 ## Task 6 - Log aggregation with Grafana Loki
 
 Files: `monitoring/docker-compose.yaml`, `monitoring/loki-config.yaml`,
-`monitoring/promtail-config.yaml`, `monitoring/loki_setup.md`.
+`monitoring/promtail-config.yaml`, `monitoring/grafana/provisioning/datasources/loki.yaml`,
+`monitoring/loki_setup.md`.
 
 Start the stack with:
 
@@ -413,9 +507,9 @@ The same query on the Nomad allocation stream:
 ```
 
 ```text
-{'container': 'nginx', 'job': 'nginx-app', 'nomad_alloc_id': 'c33a8278-3c5b-a745-d133-cd68afa5032f',
+{'container': 'nginx', 'job': 'nginx-app', 'nomad_alloc_id': '9bc9f306-dd61-80e9-da7b-09edfa2a0dfc',
  'service': 'nginx-app', 'service_name': 'nginx-app', 'stream': 'stdout'}
-    172.17.0.1 - - [16/Dec/2026:07:11:01 +0000] "GET /nomad-missing-4 HTTP/1.1" 404 146 "-" "curl/8.22.0"
+    172.17.0.1 - - [17/Dec/2026:07:01:52 +0000] "GET /nomad-missing-5 HTTP/1.1" 404 146 "-" "curl/8.18.0"
 ```
 
 Grafana Explore showing the non-200 result:
@@ -475,10 +569,15 @@ These are failures actually hit while building this submission.
 - **GHCR package visibility.** The package must be public for an anonymous
   Nomad node to pull it, or the node needs a registry credential. The Nomad job
   takes the tag as a required variable, so `latest` is never used implicitly.
-- **Promtail labels are partly static.** Because Nomad 2.x does not label
-  containers with the job or task name, `job` and `service` are hard-coded to
-  `nginx-app` in the Nomad scrape job. A second Nomad job would need a
-  per-job value or a Nomad `meta` label.
+- **Promtail labels are partly static.** Because Nomad 2.x only labels Docker
+  containers with `com.hashicorp.nomad.alloc_id` by default, `job` and
+  `service` are hard-coded to `nginx-app` in the Nomad scrape job, and a
+  second Nomad job would get the same labels. The Nomad Docker driver plugin
+  has an `extra_labels` client setting (`job_name`, `job_id`,
+  `task_group_name`, `task_name`, `namespace`, `node_name`, `node_id`) that
+  adds those values as Docker labels. Promtail could then set `job` from
+  `__meta_docker_container_label_com_hashicorp_nomad_job_name` with a
+  `relabel_config` rule instead of a constant.
 - **Docker socket access.** Promtail mounts `/var/run/docker.sock`, which is
   equivalent to root on the Docker host. For production I would use the Loki
   Docker driver plugin or read Nomad allocation log files instead.

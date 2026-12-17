@@ -35,6 +35,8 @@ services:
       GF_AUTH_ANONYMOUS_ENABLED: "true"
       GF_AUTH_ANONYMOUS_ORG_ROLE: Admin
     volumes:
+      # Provision the Loki data source so a fresh stack works without manual setup.
+      - ./grafana/provisioning/datasources/loki.yaml:/etc/grafana/provisioning/datasources/loki.yaml:ro
       - grafana-data:/var/lib/grafana
     depends_on:
       - loki
